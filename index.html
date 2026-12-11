@@ -869,6 +869,66 @@
         
         function formatDate(dateStr) { if(!dateStr) return ""; let d=new Date(dateStr); return d.toLocaleDateString('en-GB'); }
         function formatCurrency(amt) { return amt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+
+        /* ---------- Auto-numbering & Date helpers ---------- */
+        function getCounters() {
+            try {
+                const c = JSON.parse(localStorage.getItem('halder_invoice_counters'));
+                if (c && typeof c.invoiceSeq === 'number' && typeof c.poSeq === 'number') return c;
+            } catch(e) {}
+            return { invoiceSeq: 0, poSeq: 0 };
+        }
+        function saveCounters(c) {
+            localStorage.setItem('halder_invoice_counters', JSON.stringify(c));
+        }
+        function pad3(n) { return String(n).padStart(3, '0'); }
+        function formatInvoiceNo(seq) { return 'HAL/INV/' + pad3(seq); }
+        function formatPoNo(seq) { return 'HAL/PO/' + pad3(seq); }
+        function nextInvoiceNumber() {
+            const c = getCounters();
+            c.invoiceSeq += 1;
+            saveCounters(c);
+            return formatInvoiceNo(c.invoiceSeq);
+        }
+        function nextPoNumber() {
+            const c = getCounters();
+            c.poSeq += 1;
+            saveCounters(c);
+            return formatPoNo(c.poSeq);
+        }
+        function currentDateISO() {
+            const d = new Date();
+            return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+        }
+        function addDaysISO(dateStr, days) {
+            const d = new Date(dateStr + 'T00:00:00');
+            d.setDate(d.getDate() + days);
+            return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+        }
+        // Migration: make sure counters never fall behind any existing saved invoice/PO number
+        function initCountersFromExisting() {
+            const c = getCounters();
+            let changed = false;
+            try {
+                const saved = JSON.parse(localStorage.getItem('halder_invoice'));
+                if (saved) {
+                    const invMatch = (saved.invoiceNo || '').match(/HAL\/INV\/(\d+)/);
+                    if (invMatch) {
+                        const n = parseInt(invMatch[1], 10);
+                        if (!isNaN(n) && n > c.invoiceSeq) { c.invoiceSeq = n; changed = true; }
+                    }
+                    const poMatch = (saved.poNumber || '').match(/HAL\/PO\/(\d+)/);
+                    if (poMatch) {
+                        const n = parseInt(poMatch[1], 10);
+                        if (!isNaN(n) && n > c.poSeq) { c.poSeq = n; changed = true; }
+                    }
+                }
+            } catch(e) {}
+            if (changed) saveCounters(c);
+        }
+        initCountersFromExisting();
+        /* ---------------------------------------------------- */
+        
         function showToast(message, type='success') {
             let toastDiv = document.createElement('div');
             toastDiv.className = 'toast';
@@ -1104,12 +1164,12 @@
         function resetAll() {
             if(confirm('Reset all data? This will erase the current invoice.')) {
                 items = [{ slNo:1, name:"", hsn:"", qty:1, price:0, unit:"Pcs", total:0 }];
-                let today = new Date().toISOString().split('T')[0];
-                let due = new Date(); due.setDate(due.getDate()+15);
-                document.getElementById('invoiceNo').value = '';
+                let today = currentDateISO();
+                let due = addDaysISO(today, 30);
+                document.getElementById('invoiceNo').value = nextInvoiceNumber();
                 document.getElementById('invoiceDate').value = today;
-                document.getElementById('dueDate').value = due.toISOString().split('T')[0];
-                document.getElementById('poNumber').value = '';
+                document.getElementById('dueDate').value = due;
+                document.getElementById('poNumber').value = nextPoNumber();
                 document.getElementById('clientName').value = '';
                 document.getElementById('clientGst').value = '';
                 document.getElementById('clientAddress').value = '';
@@ -1125,13 +1185,20 @@
                 document.getElementById('showPaymentTerms').checked = true;
                 document.getElementById('showDeliveryTerms').checked = true;
                 renderEditor(); updatePreview();
-                localStorage.removeItem('halder_invoice');
-                showToast('Invoice reset to default', 'info');
+                showToast('New invoice created with fresh numbers', 'info');
             }
         }
         document.getElementById('resetForm').addEventListener('click', resetAll);
         document.getElementById('updateInvoice').addEventListener('click', updatePreview);
         document.getElementById('updateInvoiceBtn').addEventListener('click', updatePreview);
+        
+        // Recalculate Due Date (+30 calendar days) whenever Invoice Date changes
+        document.getElementById('invoiceDate').addEventListener('input', function() {
+            const invDate = this.value;
+            if (invDate) {
+                document.getElementById('dueDate').value = addDaysISO(invDate, 30);
+            }
+        });
         
         const inputs = ['invoiceNo','invoiceDate','dueDate','poNumber','clientName','clientGst','clientAddress','deliveryAddress','phoneNumber','cgstRate','sgstRate','igstRate','roundOff','notes','paymentTerms','deliveryTerms'];
         inputs.forEach(id => { document.getElementById(id)?.addEventListener('input', updatePreview); });
@@ -1255,11 +1322,13 @@
         });
         
         if(!loadFromStorage()) {
-            let today = new Date().toISOString().split('T')[0];
-            let due = new Date(); due.setDate(due.getDate()+15);
+            // New invoice — auto-assign current date, due date (+30 days), and next sequential numbers
+            const today = currentDateISO();
+            const due = addDaysISO(today, 30);
             document.getElementById('invoiceDate').value = today;
-            document.getElementById('dueDate').value = due.toISOString().split('T')[0];
-            document.getElementById('invoiceNo').value = 'HAL/INV/001';
+            document.getElementById('dueDate').value = due;
+            document.getElementById('invoiceNo').value = nextInvoiceNumber();
+            document.getElementById('poNumber').value = nextPoNumber();
         }
         renderEditor();
         updatePreview();
