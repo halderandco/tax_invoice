@@ -720,8 +720,16 @@
 
             <div class="row">
                 <div class="form-group">
-                    <label>Tax Rate (CGST/SGST each) %</label>
-                    <input type="number" id="taxRate" value="9" step="0.1">
+                    <label>CGST %</label>
+                    <input type="number" id="cgstRate" value="9" step="0.1">
+                </div>
+                <div class="form-group">
+                    <label>SGST %</label>
+                    <input type="number" id="sgstRate" value="9" step="0.1">
+                </div>
+                <div class="form-group">
+                    <label>IGST %</label>
+                    <input type="number" id="igstRate" value="0" step="0.1">
                 </div>
                 <div class="form-group">
                     <label>Round Off (₹)</label>
@@ -794,6 +802,7 @@
                 <div class="summary-row"><span>Total Taxable Value</span><span id="previewTaxable">0.00</span></div>
                 <div class="summary-row"><span>CGST (<span id="previewCgstRate">9</span>%)</span><span id="previewCgst">0.00</span></div>
                 <div class="summary-row"><span>SGST (<span id="previewSgstRate">9</span>%)</span><span id="previewSgst">0.00</span></div>
+                <div class="summary-row"><span>IGST (<span id="previewIgstRate">0</span>%)</span><span id="previewIgst">0.00</span></div>
                 <div class="summary-row"><span>Round Off</span><span id="previewRoundOff">0.00</span></div>
                 <div class="summary-row total"><span>GRAND TOTAL</span><span id="previewTotal">₹0.00</span></div>
                 <div class="cash-note">
@@ -897,7 +906,9 @@
                     document.getElementById('clientAddress').value = data.clientAddress || '';
                     document.getElementById('deliveryAddress').value = data.deliveryAddress || '';
                     document.getElementById('phoneNumber').value = data.phoneNumber || '';
-                    document.getElementById('taxRate').value = data.taxRate || 9;
+                    document.getElementById('cgstRate').value = data.cgstRate !== undefined ? data.cgstRate : (data.taxRate !== undefined ? data.taxRate : 9);
+                    document.getElementById('sgstRate').value = data.sgstRate !== undefined ? data.sgstRate : (data.taxRate !== undefined ? data.taxRate : 9);
+                    document.getElementById('igstRate').value = data.igstRate !== undefined ? data.igstRate : 0;
                     document.getElementById('roundOff').value = data.roundOff || 0;
                     document.getElementById('notes').value = data.notes || '';
                     document.getElementById('paymentTerms').value = data.paymentTerms || 'No credit shall be extended';
@@ -915,7 +926,10 @@
                 dueDate: document.getElementById('dueDate').value, poNumber: document.getElementById('poNumber').value,
                 clientName: document.getElementById('clientName').value, clientGst: document.getElementById('clientGst').value,
                 clientAddress: document.getElementById('clientAddress').value, deliveryAddress: document.getElementById('deliveryAddress').value,
-                phoneNumber: document.getElementById('phoneNumber').value, taxRate: document.getElementById('taxRate').value,
+                phoneNumber: document.getElementById('phoneNumber').value,
+                cgstRate: document.getElementById('cgstRate').value,
+                sgstRate: document.getElementById('sgstRate').value,
+                igstRate: document.getElementById('igstRate').value,
                 roundOff: document.getElementById('roundOff').value, notes: document.getElementById('notes').value,
                 paymentTerms: document.getElementById('paymentTerms').value, deliveryTerms: document.getElementById('deliveryTerms').value,
                 showPaymentTerms: document.getElementById('showPaymentTerms').checked, showDeliveryTerms: document.getElementById('showDeliveryTerms').checked
@@ -1005,16 +1019,21 @@
             });
             if(tbody.children.length===0) tbody.innerHTML = '<tr><td colspan="7" class="text-center">No items added</td></tr>';
             
-            let taxRate = parseFloat(document.getElementById('taxRate').value) || 0;
-            let cgst = taxable * taxRate / 100;
-            let sgst = taxable * taxRate / 100;
+            let cgstRate = parseFloat(document.getElementById('cgstRate').value) || 0;
+            let sgstRate = parseFloat(document.getElementById('sgstRate').value) || 0;
+            let igstRate = parseFloat(document.getElementById('igstRate').value) || 0;
+            let cgst = taxable * cgstRate / 100;
+            let sgst = taxable * sgstRate / 100;
+            let igst = taxable * igstRate / 100;
             let roundOff = parseFloat(document.getElementById('roundOff').value) || 0;
-            let total = taxable + cgst + sgst + roundOff;
+            let total = taxable + cgst + sgst + igst + roundOff;
             document.getElementById('previewTaxable').innerText = formatCurrency(taxable);
-            document.getElementById('previewCgstRate').innerText = taxRate;
-            document.getElementById('previewSgstRate').innerText = taxRate;
+            document.getElementById('previewCgstRate').innerText = cgstRate;
+            document.getElementById('previewSgstRate').innerText = sgstRate;
+            document.getElementById('previewIgstRate').innerText = igstRate;
             document.getElementById('previewCgst').innerText = formatCurrency(cgst);
             document.getElementById('previewSgst').innerText = formatCurrency(sgst);
+            document.getElementById('previewIgst').innerText = formatCurrency(igst);
             document.getElementById('previewRoundOff').innerText = formatCurrency(roundOff);
             document.getElementById('previewTotal').innerHTML = '₹'+formatCurrency(total);
             let words = numberToWords(Math.round(total));
@@ -1096,7 +1115,9 @@
                 document.getElementById('clientAddress').value = '';
                 document.getElementById('deliveryAddress').value = '';
                 document.getElementById('phoneNumber').value = '';
-                document.getElementById('taxRate').value = 9;
+                document.getElementById('cgstRate').value = 9;
+                document.getElementById('sgstRate').value = 9;
+                document.getElementById('igstRate').value = 0;
                 document.getElementById('roundOff').value = 0;
                 document.getElementById('notes').value = '';
                 document.getElementById('paymentTerms').value = 'No credit shall be extended';
@@ -1112,7 +1133,7 @@
         document.getElementById('updateInvoice').addEventListener('click', updatePreview);
         document.getElementById('updateInvoiceBtn').addEventListener('click', updatePreview);
         
-        const inputs = ['invoiceNo','invoiceDate','dueDate','poNumber','clientName','clientGst','clientAddress','deliveryAddress','phoneNumber','taxRate','roundOff','notes','paymentTerms','deliveryTerms'];
+        const inputs = ['invoiceNo','invoiceDate','dueDate','poNumber','clientName','clientGst','clientAddress','deliveryAddress','phoneNumber','cgstRate','sgstRate','igstRate','roundOff','notes','paymentTerms','deliveryTerms'];
         inputs.forEach(id => { document.getElementById(id)?.addEventListener('input', updatePreview); });
         document.getElementById('showPaymentTerms')?.addEventListener('change', updatePreview);
         document.getElementById('showDeliveryTerms')?.addEventListener('change', updatePreview);
