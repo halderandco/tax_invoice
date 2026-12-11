@@ -681,7 +681,10 @@
                 </div>
                 <div class="form-group">
                     <label>PO Number</label>
-                    <input type="text" id="poNumber" placeholder="Optional">
+                    <div style="display:flex; gap:8px; align-items:stretch;">
+                        <input type="text" id="poNumber" placeholder="Purchase Order No. (optional)" style="flex:1; min-width:0;">
+                        <button type="button" class="btn btn-secondary" id="generatePoBtn" title="Auto-generate next PO number" style="padding:10px 12px; white-space:nowrap;"><i class="fas fa-magic"></i> Auto</button>
+                    </div>
                 </div>
             </div>
             <h3 class="panel-title" style="font-size: 20px;">Billed To</h3>
@@ -895,6 +898,15 @@
             c.poSeq += 1;
             saveCounters(c);
             return formatPoNo(c.poSeq);
+        }
+        function syncPOCounter(value) {
+            const m = /^HAL\/PO\/(\d+)$/.exec((value || '').trim());
+            if (!m) return;
+            const n = parseInt(m[1], 10);
+            if (Number.isFinite(n)) {
+                const c = getCounters();
+                if (n > c.poSeq) { c.poSeq = n; saveCounters(c); }
+            }
         }
         function currentDateISO() {
             const d = new Date();
@@ -1169,7 +1181,7 @@
                 document.getElementById('invoiceNo').value = nextInvoiceNumber();
                 document.getElementById('invoiceDate').value = today;
                 document.getElementById('dueDate').value = due;
-                document.getElementById('poNumber').value = nextPoNumber();
+                document.getElementById('poNumber').value = '';
                 document.getElementById('clientName').value = '';
                 document.getElementById('clientGst').value = '';
                 document.getElementById('clientAddress').value = '';
@@ -1204,6 +1216,22 @@
         inputs.forEach(id => { document.getElementById(id)?.addEventListener('input', updatePreview); });
         document.getElementById('showPaymentTerms')?.addEventListener('change', updatePreview);
         document.getElementById('showDeliveryTerms')?.addEventListener('change', updatePreview);
+
+        // PO number auto-generation and counter synchronization
+        document.getElementById('generatePoBtn').addEventListener('click', () => {
+            const poInput = document.getElementById('poNumber');
+            if (poInput.value.trim()) {
+                showToast('PO Number already assigned. Clear the field to generate a new one.', 'info');
+                return;
+            }
+            const newPo = nextPoNumber();
+            poInput.value = newPo;
+            updatePreview();
+            showToast('PO Number generated: ' + newPo);
+        });
+        document.getElementById('poNumber').addEventListener('input', (e) => {
+            syncPOCounter(e.target.value.trim());
+        });
         
         // Export functionality
         const exportModal = document.getElementById('exportModal');
@@ -1322,13 +1350,13 @@
         });
         
         if(!loadFromStorage()) {
-            // New invoice — auto-assign current date, due date (+30 days), and next sequential numbers
+            // New invoice — auto-assign current date, due date (+30 days), and next sequential invoice number.
+            // PO Number is optional and starts blank (matching the Estimate project).
             const today = currentDateISO();
             const due = addDaysISO(today, 30);
             document.getElementById('invoiceDate').value = today;
             document.getElementById('dueDate').value = due;
             document.getElementById('invoiceNo').value = nextInvoiceNumber();
-            document.getElementById('poNumber').value = nextPoNumber();
         }
         renderEditor();
         updatePreview();
