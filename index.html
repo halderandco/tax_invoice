@@ -884,20 +884,53 @@
         function saveCounters(c) {
             localStorage.setItem('halder_invoice_counters', JSON.stringify(c));
         }
+
+        /* ---------- Archive for saved invoice/PO records (Items restoration) ----------
+           Every saved invoice/PO is stored here keyed by its Invoice No (primary)
+           or PO No. This archive is the source of truth used to restore Items when
+           an existing Invoice Number and/or PO Number is entered.                     */
+        const ARCHIVE_KEY = 'halder_invoice_archive';
+        function getArchive() {
+            try {
+                const a = JSON.parse(localStorage.getItem(ARCHIVE_KEY));
+                if (a && typeof a === 'object') return a;
+            } catch(e) {}
+            return {};
+        }
+        function saveArchive(a) { localStorage.setItem(ARCHIVE_KEY, JSON.stringify(a)); }
+        function archiveHasInvoice(no) {
+            if (!no) return false;
+            return Object.values(getArchive()).some(r => r && r.invoiceNo === no);
+        }
+        function archiveHasPo(no) {
+            if (!no) return false;
+            return Object.values(getArchive()).some(r => r && r.poNumber === no);
+        }
+
         function pad3(n) { return String(n).padStart(3, '0'); }
         function formatInvoiceNo(seq) { return 'HAL/INV/' + pad3(seq); }
         function formatPoNo(seq) { return 'HAL/PO/' + pad3(seq); }
         function nextInvoiceNumber() {
             const c = getCounters();
-            c.invoiceSeq += 1;
+            const current = (document.getElementById('invoiceNo')?.value || '').trim();
+            let candidate;
+            do {
+                c.invoiceSeq += 1;
+                candidate = formatInvoiceNo(c.invoiceSeq);
+            } while (archiveHasInvoice(candidate) || candidate === current);
             saveCounters(c);
-            return formatInvoiceNo(c.invoiceSeq);
+            return candidate;
         }
         function nextPoNumber() {
             const c = getCounters();
-            c.poSeq += 1;
+            const current = (document.getElementById('poNumber')?.value || '').trim();
+            let candidate;
+            do {
+                c.poSeq += 1;
+                candidate = formatPoNo(c.poSeq);
+            } while (archiveHasPo(candidate) || candidate === current);
             saveCounters(c);
-            return formatPoNo(c.poSeq);
+            return candidate;
         }
         function syncPOCounter(value) {
             const m = /^HAL\/PO\/(\d+)$/.exec((value || '').trim());
@@ -906,6 +939,15 @@
             if (Number.isFinite(n)) {
                 const c = getCounters();
                 if (n > c.poSeq) { c.poSeq = n; saveCounters(c); }
+            }
+        }
+        function syncInvoiceCounter(value) {
+            const m = /^HAL\/INV\/(\d+)$/.exec((value || '').trim());
+            if (!m) return;
+            const n = parseInt(m[1], 10);
+            if (Number.isFinite(n)) {
+                const c = getCounters();
+                if (n > c.invoiceSeq) { c.invoiceSeq = n; saveCounters(c); }
             }
         }
         function currentDateISO() {
@@ -921,20 +963,23 @@
         function initCountersFromExisting() {
             const c = getCounters();
             let changed = false;
+            const bump = (no, field) => {
+                if (!no) return;
+                const m = (field === 'inv' ? /HAL\/INV\/(\d+)/ : /HAL\/PO\/(\d+)/).exec(no);
+                if (!m) return;
+                const n = parseInt(m[1], 10);
+                if (isNaN(n)) return;
+                if (field === 'inv' && n > c.invoiceSeq) { c.invoiceSeq = n; changed = true; }
+                if (field === 'po' && n > c.poSeq) { c.poSeq = n; changed = true; }
+            };
             try {
                 const saved = JSON.parse(localStorage.getItem('halder_invoice'));
-                if (saved) {
-                    const invMatch = (saved.invoiceNo || '').match(/HAL\/INV\/(\d+)/);
-                    if (invMatch) {
-                        const n = parseInt(invMatch[1], 10);
-                        if (!isNaN(n) && n > c.invoiceSeq) { c.invoiceSeq = n; changed = true; }
-                    }
-                    const poMatch = (saved.poNumber || '').match(/HAL\/PO\/(\d+)/);
-                    if (poMatch) {
-                        const n = parseInt(poMatch[1], 10);
-                        if (!isNaN(n) && n > c.poSeq) { c.poSeq = n; changed = true; }
-                    }
-                }
+                if (saved) { bump(saved.invoiceNo, 'inv'); bump(saved.poNumber, 'po'); }
+            } catch(e) {}
+            try {
+                Object.values(getArchive()).forEach(r => {
+                    if (r) { bump(r.invoiceNo, 'inv'); bump(r.poNumber, 'po'); }
+                });
             } catch(e) {}
             if (changed) saveCounters(c);
         }
@@ -948,6 +993,91 @@
             document.body.appendChild(toastDiv);
             setTimeout(() => toastDiv.classList.add('show'), 10);
             setTimeout(() => { toastDiv.classList.remove('show'); setTimeout(()=>toastDiv.remove(), 300); }, 3000);
+        }
+
+        /* ---------- Save current invoice/PO record into archive ----------
+           forceCreate=false : only updates a record that already exists for the
+                               current Invoice No / PO No (used by autosave/blur
+                               so half-typed numbers never create junk records).
+           forceCreate=true  : creates or updates the record (explicit Save,
+                               field blur, reset, unload).                        */
+        function archiveRecord(forceCreate) {
+            const invEl = document.getElementById('invoiceNo');
+            const poEl = document.getElementById('poNumber');
+            const inv = invEl ? invEl.value.trim() : '';
+            const po = poEl ? poEl.value.trim() : '';
+            if (!inv && !po) return;
+            const arch = getArchive();
+            const key = inv ? ('INV:' + inv) : ('PO:' + po);
+            if (!arch[key] && !forceCreate) return;
+            arch[key] = {
+                invoiceNo: inv,
+                poNumber: po,
+                items: items.map(it => ({
+                    slNo: it.slNo, name: it.name, hsn: it.hsn,
+                    qty: it.qty, price: it.price, unit: it.unit, total: it.total
+                })),
+                savedAt: Date.now()
+            };
+            saveArchive(arch);
+        }
+
+        /* ---------- Find the correct archived record for the current refs ----------
+           Priority:
+             1. Exact match on both Invoice No and PO No.
+             2. Invoice No match (unless the record's PO conflicts with a typed PO).
+             3. PO No match (used as the Estimate reference) — allowed when the
+                current Invoice No has no conflicting archived record of its own.
+           Conflicting references never restore, so records from different
+           estimates/invoices can never be mixed.                                  */
+        function lookupRecordForRestore() {
+            const inv = (document.getElementById('invoiceNo')?.value || '').trim();
+            const po = (document.getElementById('poNumber')?.value || '').trim();
+            if (!inv && !po) return null;
+            const records = Object.values(getArchive()).filter(Boolean);
+            const invRecord = inv ? records.find(r => r.invoiceNo === inv) : null;
+            const poRecords = po
+                ? records.filter(r => r.poNumber === po).sort((a,b) => (b.savedAt||0) - (a.savedAt||0))
+                : [];
+            const poRecord = poRecords[0] || null;
+
+            if (invRecord) {
+                // Invoice record exists but carries a different PO -> conflict.
+                if (po && invRecord.poNumber && invRecord.poNumber !== po) {
+                    if (poRecord && poRecord.invoiceNo === inv && poRecord.poNumber === po) return poRecord;
+                    return null;
+                }
+                return invRecord;
+            }
+            if (poRecord) {
+                return poRecord;
+            }
+            return null;
+        }
+
+        /* ---------- Restore Items from the matching archived record ----------
+           Only the Items section is replaced; all other invoice details
+           (client, dates, taxes, notes, terms...) are left untouched.            */
+        function tryRestoreItems() {
+            const rec = lookupRecordForRestore();
+            if (!rec || !Array.isArray(rec.items) || !rec.items.length) return false;
+            const sig = (arr) => JSON.stringify(arr.map(i => [
+                i.name || '', i.hsn || '', Number(i.qty) || 0, Number(i.price) || 0, i.unit || ''
+            ]));
+            if (sig(rec.items) === sig(items)) return false;
+            items = rec.items.map((it, idx) => ({
+                slNo: idx + 1,
+                name: it.name || '',
+                hsn: it.hsn || '',
+                qty: (it.qty === undefined || it.qty === null || it.qty === '') ? 0 : it.qty,
+                price: Number(it.price) || 0,
+                unit: it.unit || 'Pcs',
+                total: Number(it.total) || 0
+            }));
+            renderEditor();
+            updatePreview();
+            showToast('Items restored from ' + (rec.invoiceNo ? ('Invoice ' + rec.invoiceNo) : ('PO ' + rec.poNumber)), 'info');
+            return true;
         }
         
         function numberToWords(num) {
@@ -1009,7 +1139,7 @@
             localStorage.setItem('halder_invoice', JSON.stringify(data));
             if(showToastMsg) showToast('Invoice saved successfully!');
         }
-        document.getElementById('manualSaveBtn').addEventListener('click', () => saveToStorage(true));
+        document.getElementById('manualSaveBtn').addEventListener('click', () => { saveToStorage(true); archiveRecord(true); });
         
         function renderEditor() {
             const tbody = document.getElementById('itemsEditorBody');
@@ -1044,6 +1174,10 @@
                 row.querySelector('.desc').addEventListener('input', (e)=>{ items[idx].name=e.target.value; updatePreview(); saveToStorage(); });
                 row.querySelector('.hsn').addEventListener('input', (e)=>{ items[idx].hsn=e.target.value; updatePreview(); saveToStorage(); });
                 row.querySelector('.unit').addEventListener('input', (e)=>{ items[idx].unit=e.target.value; updatePreview(); saveToStorage(); });
+                // Persist edited items into the archived record when a field loses focus
+                row.querySelectorAll('input').forEach(inp => {
+                    inp.addEventListener('blur', () => archiveRecord(false));
+                });
             });
             document.querySelectorAll('.item-action-btn').forEach(btn => {
                 btn.addEventListener('click', (e) => {
@@ -1175,6 +1309,7 @@
         
         function resetAll() {
             if(confirm('Reset all data? This will erase the current invoice.')) {
+                archiveRecord(true); // keep the outgoing invoice/PO record safe before clearing
                 items = [{ slNo:1, name:"", hsn:"", qty:1, price:0, unit:"Pcs", total:0 }];
                 let today = currentDateISO();
                 let due = addDaysISO(today, 30);
@@ -1231,6 +1366,31 @@
         });
         document.getElementById('poNumber').addEventListener('input', (e) => {
             syncPOCounter(e.target.value.trim());
+        });
+
+        /* ---------- Invoice Number: manual edits keep the serial in sync ---------- */
+        document.getElementById('invoiceNo').addEventListener('input', (e) => {
+            syncInvoiceCounter(e.target.value.trim());
+        });
+
+        /* ---------- Items restoration triggers (Invoice No / PO No) ----------
+           A debounced restore runs while typing; an immediate restore + archive
+           runs when the field loses focus. PO Number acts as the Estimate
+           reference (this project has no separate Estimate Number field).       */
+        let restoreTimer = null;
+        function scheduleRestore() {
+            clearTimeout(restoreTimer);
+            restoreTimer = setTimeout(() => { tryRestoreItems(); }, 500);
+        }
+        document.getElementById('invoiceNo').addEventListener('input', scheduleRestore);
+        document.getElementById('poNumber').addEventListener('input', scheduleRestore);
+        document.getElementById('invoiceNo').addEventListener('blur', () => { tryRestoreItems(); archiveRecord(true); });
+        document.getElementById('poNumber').addEventListener('blur', () => { tryRestoreItems(); archiveRecord(true); });
+
+        // Safeguard: archive the in-progress invoice when leaving the page
+        window.addEventListener('beforeunload', () => { try { archiveRecord(true); } catch(e) {} });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') { try { archiveRecord(true); } catch(e) {} }
         });
         
         // Export functionality
